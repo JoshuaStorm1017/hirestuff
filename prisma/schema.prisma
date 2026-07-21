@@ -1,0 +1,374 @@
+// HireStuff data model — see SPEC.md §3 for the full narrative spec.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  recruiter
+  hiring_manager
+  interviewer
+}
+
+enum JobStatus {
+  draft
+  open
+  on_hold
+  closed
+  filled
+}
+
+enum EmploymentType {
+  full_time
+  part_time
+  contract
+  intern
+}
+
+enum QuestionType {
+  text
+  yesno
+  multiple_choice
+}
+
+enum CandidateSource {
+  careers_page
+  referral
+  sourced
+  import
+  manual
+}
+
+enum ApplicationStatus {
+  active
+  rejected
+  withdrawn
+  hired
+}
+
+enum InterviewType {
+  phone
+  video
+  onsite
+  take_home
+}
+
+enum InterviewStatus {
+  scheduled
+  completed
+  canceled
+}
+
+enum Recommendation {
+  strong_yes
+  yes
+  no
+  strong_no
+}
+
+enum OfferStatus {
+  draft
+  sent
+  accepted
+  declined
+  rescinded
+}
+
+model Workspace {
+  id           String   @id @default(uuid())
+  name         String
+  logoUrl      String?
+  careersSlug  String   @unique
+  brandColor   String   @default("#3a6fff")
+  createdAt    DateTime @default(now())
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(interviewer)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  hiringManagerJobs   Job[]              @relation("HiringManagerJobs")
+  createdInterviews   Interview[]        @relation("InterviewCreatedBy")
+  panelistOn          InterviewPanelist[]
+  scorecards          Scorecard[]
+  notes               Note[]
+  stageMoves          StageHistory[]     @relation("StageMovedBy")
+  offersCreated        Offer[]            @relation("OfferCreatedBy")
+  referredCandidates  Candidate[]        @relation("ReferredBy")
+  auditLogEntries     AuditLog[]
+
+  @@index([role])
+}
+
+model Department {
+  id   String @id @default(uuid())
+  name String @unique
+
+  jobs Job[]
+}
+
+model Job {
+  id              String         @id @default(uuid())
+  title           String
+  departmentId    String?
+  department      Department?    @relation(fields: [departmentId], references: [id])
+  location        String
+  employmentType  EmploymentType @default(full_time)
+  seniority       String?
+  salaryMin       Int?
+  salaryMax       Int?
+  headcountOpen   Int            @default(1)
+  headcountFilled Int            @default(0)
+  hiringManagerId String?
+  hiringManager   User?          @relation("HiringManagerJobs", fields: [hiringManagerId], references: [id])
+  status          JobStatus      @default(draft)
+  description     String         @default("")
+  isPublic        Boolean        @default(false)
+  publicSlug      String         @unique
+  createdAt       DateTime       @default(now())
+  closedAt        DateTime?
+
+  stages             PipelineStage[]
+  screeningQuestions ScreeningQuestion[]
+  applications       Application[]
+  scorecardTemplates ScorecardTemplate[]
+
+  @@index([status])
+  @@index([departmentId])
+}
+
+model PipelineStage {
+  id               String  @id @default(uuid())
+  jobId            String?
+  job              Job?    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  name             String
+  orderIndex       Int
+  isTerminalHired  Boolean @default(false)
+  isTerminalRejected Boolean @default(false)
+
+  applications        Application[]  @relation("CurrentStage")
+  interviews           Interview[]
+  fromStageHistories    StageHistory[] @relation("FromStage")
+  toStageHistories      StageHistory[] @relation("ToStage")
+
+  @@index([jobId])
+}
+
+model ScreeningQuestion {
+  id           String       @id @default(uuid())
+  jobId        String
+  job          Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  questionText String
+  questionType QuestionType @default(text)
+  options      String?      // JSON array of strings, for multiple_choice
+  required     Boolean      @default(false)
+  orderIndex   Int          @default(0)
+
+  answers ScreeningAnswer[]
+
+  @@index([jobId])
+}
+
+model Candidate {
+  id               String          @id @default(uuid())
+  name             String
+  email            String
+  phone            String?
+  resumeFilePath   String?
+  resumeFileName   String?
+  coverLetterText  String?
+  linkedinUrl      String?
+  portfolioUrl     String?
+  source           CandidateSource @default(manual)
+  referredByUserId String?
+  referredBy       User?           @relation("ReferredBy", fields: [referredByUserId], references: [id])
+  createdAt        DateTime        @default(now())
+
+  applications Application[]
+
+  @@index([email])
+}
+
+model Application {
+  id               String            @id @default(uuid())
+  candidateId      String
+  candidate        Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  jobId            String
+  job              Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  currentStageId   String
+  currentStage     PipelineStage     @relation("CurrentStage", fields: [currentStageId], references: [id])
+  status           ApplicationStatus @default(active)
+  rating           Int?
+  tags             String            @default("[]") // JSON array of strings
+  rejectionReason  String?
+  appliedAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  screeningAnswers ScreeningAnswer[]
+  stageHistory     StageHistory[]
+  interviews       Interview[]
+  offers           Offer[]
+  notes            Note[]
+
+  @@index([jobId])
+  @@index([candidateId])
+  @@index([currentStageId])
+  @@index([status])
+}
+
+model ScreeningAnswer {
+  id            String            @id @default(uuid())
+  applicationId String
+  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  questionId    String
+  question      ScreeningQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answerText    String
+
+  @@index([applicationId])
+}
+
+model StageHistory {
+  id            String        @id @default(uuid())
+  applicationId String
+  application   Application   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStageId   String?
+  fromStage     PipelineStage? @relation("FromStage", fields: [fromStageId], references: [id])
+  toStageId     String
+  toStage       PipelineStage @relation("ToStage", fields: [toStageId], references: [id])
+  movedByUserId String?
+  movedBy       User?         @relation("StageMovedBy", fields: [movedByUserId], references: [id])
+  movedAt       DateTime      @default(now())
+  note          String?
+
+  @@index([applicationId])
+}
+
+model Interview {
+  id               String          @id @default(uuid())
+  applicationId    String
+  application      Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  stageId          String?
+  stage            PipelineStage?  @relation(fields: [stageId], references: [id])
+  type             InterviewType   @default(video)
+  scheduledAt      DateTime
+  durationMinutes  Int             @default(30)
+  locationOrLink   String?
+  status           InterviewStatus @default(scheduled)
+  createdByUserId  String
+  createdBy        User            @relation("InterviewCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt        DateTime        @default(now())
+
+  panelists  InterviewPanelist[]
+  scorecards Scorecard[]
+
+  @@index([applicationId])
+  @@index([scheduledAt])
+}
+
+model InterviewPanelist {
+  id          String    @id @default(uuid())
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([interviewId, userId])
+  @@index([userId])
+}
+
+model ScorecardTemplate {
+  id           String  @id @default(uuid())
+  jobId        String?
+  job          Job?    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  name         String
+  competencies String  // JSON array of {name, description}
+  isDefault    Boolean @default(false)
+
+  scorecards Scorecard[]
+
+  @@index([jobId])
+}
+
+model Scorecard {
+  id                String            @id @default(uuid())
+  interviewId       String
+  interview         Interview         @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  panelistUserId    String
+  panelist          User              @relation(fields: [panelistUserId], references: [id])
+  templateId        String
+  template          ScorecardTemplate @relation(fields: [templateId], references: [id])
+  recommendation    Recommendation
+  competencyRatings String            // JSON: {competencyName: 1-4}
+  notes             String?
+  submittedAt       DateTime          @default(now())
+
+  @@unique([interviewId, panelistUserId])
+  @@index([interviewId])
+}
+
+model Offer {
+  id              String      @id @default(uuid())
+  applicationId   String
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  baseSalary      Int
+  bonus           Int?
+  equity          String?
+  startDate       DateTime
+  letterBody      String
+  status          OfferStatus @default(draft)
+  createdByUserId String
+  createdBy       User        @relation("OfferCreatedBy", fields: [createdByUserId], references: [id])
+  createdAt       DateTime    @default(now())
+  decidedAt       DateTime?
+
+  @@index([applicationId])
+}
+
+model OfferTemplate {
+  id           String @id @default(uuid())
+  name         String
+  bodyTemplate String
+}
+
+model RejectionTemplate {
+  id           String @id @default(uuid())
+  name         String
+  bodyTemplate String
+}
+
+model Note {
+  id            String      @id @default(uuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  authorUserId  String
+  author        User        @relation(fields: [authorUserId], references: [id])
+  body          String
+  createdAt     DateTime    @default(now())
+
+  @@index([applicationId])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorUserId  String?
+  actor        User?    @relation(fields: [actorUserId], references: [id])
+  entityType   String
+  entityId     String
+  action       String
+  metadata     String   @default("{}") // JSON
+  createdAt    DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
